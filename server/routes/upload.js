@@ -1,52 +1,50 @@
-/**
- * Image upload route.
- * Saves uploaded image to data/images/ and returns the relative path.
- */
-
-import path from 'path';
-import { Router } from 'express';
-import multer from 'multer';
-import { ensureDir, getRelativePath } from '../utils/paths.js';
+import path from "path";
+import fs from "fs-extra";
+import multer from "multer";
+import { Router } from "express";
+import { resolveDataPath, getRelativePath } from "../utils/paths.js";
 
 export function createUploadRouter(config) {
   const { dataDir } = config;
-  const imagesDir = path.join(dataDir, 'images');
 
-  const storage = multer.diskStorage({
-    destination: async (req, file, cb) => {
-      try {
-        await ensureDir(imagesDir);
-        cb(null, imagesDir);
-      } catch (err) {
-        cb(err);
-      }
-    },
-    filename: (req, file, cb) => {
-      const ext = path.extname(file.originalname) || '.png';
-      const base = path.basename(file.originalname, ext).replace(/\s+/g, '_') || 'image';
-      const unique = `${base}_${Date.now()}${ext}`;
-      cb(null, unique);
-    },
-  });
+  // ✅ TEMP upload location
+  const tempDir = path.join(dataDir, "__tmp__");
+  fs.ensureDirSync(tempDir);
 
   const upload = multer({
-    storage,
+    dest: tempDir, // ⬅️ always temp
     limits: { fileSize: 50 * 1024 * 1024 },
     fileFilter: (req, file, cb) => {
-      const allowed = /\.(jpg|jpeg|png)$/i.test(file.originalname);
-      if (allowed) cb(null, true);
-      else cb(new Error('Only JPG and PNG images are allowed'));
+      if (/\.(jpg|jpeg|png)$/i.test(file.originalname)) cb(null, true);
+      else cb(new Error("Only JPG/PNG allowed"));
     },
   });
 
   const router = Router();
 
-  router.post('/', upload.single('image'), (req, res) => {
-    if (!req.file) {
-      return res.status(400).json({ error: 'No image file uploaded' });
+  router.post("/", upload.single("image"), async (req, res) => {
+    try {
+      console.log("📦 BODY:", req.body);
+
+      const targetFolder = req.body.targetFolder;
+      if (!targetFolder) {
+        return res.status(400).json({ error: "targetFolder missing" });
+      }
+
+      const targetAbs = resolveDataPath(dataDir, targetFolder);
+      await fs.ensureDir(targetAbs);
+
+      const finalPath = path.join(targetAbs, req.file.originalname);
+
+      await fs.move(req.file.path, finalPath, { overwrite: true });
+
+      const rel = getRelativePath(dataDir, finalPath);
+      res.json({ img_path: rel });
+
+    } catch (err) {
+      console.error("❌ Upload error:", err);
+      res.status(500).json({ error: err.message });
     }
-    const relativePath = getRelativePath(dataDir, req.file.path);
-    res.json({ img_path: relativePath });
   });
 
   return router;

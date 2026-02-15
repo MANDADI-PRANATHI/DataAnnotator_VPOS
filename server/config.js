@@ -2,6 +2,8 @@
  * Server configuration for VIPOS annotation tool.
  * Load from environment; safe defaults for local and deployed use.
  */
+import dotenv from "dotenv";
+dotenv.config(); // ✅ LOAD ENV FIRST
 
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -18,7 +20,10 @@ export default {
     return trimmed === '' || p === '/' ? '' : trimmed;
   })(),
   /** Absolute path to data directory */
-  dataDir: path.resolve(rootDir, process.env.DATA_DIR || 'data'),
+  dataDir: path.isAbsolute(process.env.DATA_DIR || "")
+  ? process.env.DATA_DIR
+  : path.resolve(rootDir, process.env.DATA_DIR || "data"),
+
   /** Enable Basic Auth when both username and password are set */
   auth: {
     username: process.env.AUTH_USERNAME || '',

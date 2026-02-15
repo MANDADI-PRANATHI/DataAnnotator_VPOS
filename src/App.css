@@ -15,6 +15,7 @@
 .header {
   margin-bottom: 1.5rem;
 }
+
 .header-row {
   display: flex;
   align-items: center;
@@ -22,14 +23,17 @@
   gap: 1rem;
   flex-wrap: wrap;
 }
-.header-row > div:first-child {
+
+.header-row>div:first-child {
   flex: 1;
 }
+
 .btn-logout {
   font-size: 0.8rem;
   padding: 0.4rem 0.75rem;
   color: var(--text-muted);
 }
+
 .btn-logout:hover {
   color: var(--danger);
 }
@@ -41,6 +45,7 @@
   margin: 0 0 0.25rem 0;
   color: var(--text);
 }
+
 .tagline {
   margin: 0;
   color: var(--text-muted);
@@ -80,42 +85,51 @@
   border-radius: var(--radius-sm);
   transition: background 0.15s, border-color 0.15s;
 }
+
 .btn:hover:not(:disabled) {
   background: var(--border);
   border-color: var(--text-muted);
 }
+
 .btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
 .btn.active {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
 }
+
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
 }
+
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
+
 .btn-primary input {
   position: absolute;
   width: 0;
   height: 0;
   opacity: 0;
 }
+
 .btn-success {
   background: var(--success);
   border-color: var(--success);
   color: #fff;
 }
+
 .btn-success:hover:not(:disabled) {
   filter: brightness(1.1);
 }
+
 .btn-link {
   background: none;
   border: none;
@@ -123,6 +137,7 @@
   padding: 0.25rem 0;
   text-align: left;
 }
+
 .btn-link:hover {
   text-decoration: underline;
 }
@@ -132,11 +147,14 @@
   font-size: 0.875rem;
   color: var(--text-muted);
 
-  min-height: 1.5rem; /* reserve vertical space */
+  min-height: 1.5rem;
+  /* reserve vertical space */
   margin-bottom: 0.5rem;
 
-  display: flex; /* 🔑 prevents collapse */
-  align-items: center; /* vertical centering */
+  display: flex;
+  /* 🔑 prevents collapse */
+  align-items: center;
+  /* vertical centering */
 }
 
 .main {
@@ -146,35 +164,41 @@
   border-radius: var(--radius);
   overflow: hidden;
   display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.canvas-container {
-  width: 100%;
-  height: 100%;
-  min-height: 400px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
 }
 
 .annotation-canvas {
   display: block;
-  max-width: 100%;
+  width: auto;
   height: auto;
-  border-radius: var(--radius-sm);
+  max-width: none;
 }
 
+
+.annotation-canvas {
+  display: block;
+  border-radius: var(--radius-sm);
+  max-width: 100%;
+  max-height: 100%;
+}
+
+
 .empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 400px;
+  /* Ensure height matches main container min-height */
   padding: 3rem 2rem;
   text-align: center;
   color: var(--text-muted);
 }
+
 .empty-state .hint {
   font-size: 0.875rem;
   margin-top: 0.5rem;
+  max-width: 400px;
 }
 
 .modal-overlay {
@@ -200,6 +224,7 @@
   margin: 0 0 1rem 0;
   font-size: 1.25rem;
 }
+
 .load-list {
   list-style: none;
   padding: 0;
@@ -207,6 +232,7 @@
   max-height: 240px;
   overflow-y: auto;
 }
+
 .load-list-item {
   display: flex;
   align-items: center;
@@ -214,9 +240,11 @@
   padding: 0.5rem 0;
   border-bottom: 1px solid var(--border);
 }
+
 .load-list-item:last-child {
   border-bottom: none;
 }
+
 .load-list-thumb {
   width: 56px;
   height: 56px;
@@ -225,17 +253,40 @@
   border: 1px solid var(--border);
   flex-shrink: 0;
 }
+
 .load-list-btn {
   flex: 1;
   text-align: left;
   padding: 0.35rem 0;
 }
+
 .muted {
   color: var(--text-muted);
   margin: 0 0 1rem 0;
 }
+
 .load-error {
   color: var(--danger);
   font-size: 0.875rem;
   margin: 0 0 1rem 0;
+}
+
+.btn-clear {
+  color: var(--danger);
+  font-size: 1.2rem;
+  padding: 0.4rem 0.8rem;
+  border-color: var(--danger);
+}
+
+.btn-clear:hover:not(:disabled) {
+  background: var(--danger);
+  color: #fff;
+}
+
+.load-list-btn.selected {
+  background-color: var(--accent);
+  /* or a lighter highlight color */
+  color: #fff;
+  border-radius: var(--radius-sm);
+  padding-left: 0.5rem;
 }

@@ -7,6 +7,8 @@ import React, { useState, useCallback, useEffect } from "react";
 import { AnnotationCanvas } from "./components/AnnotationCanvas";
 import { AuthImage } from "./components/AuthImage";
 import { LoginScreen } from "./components/LoginScreen";
+import { LabelInput } from "./components/LabelInput";
+import { InputModal } from "./components/InputModal";
 import { generateMaskBlob } from "./utils/mask";
 import * as api from "./api";
 import "./App.css";
@@ -19,6 +21,10 @@ export default function App() {
   const [imageSize, setImageSize] = useState(null);
   const [spots, setSpots] = useState([]);
   const [tool, setTool] = useState("pen");
+  const [labelMode, setLabelMode] = useState(false); // New mode for labeling
+  const [labelingSpotIndex, setLabelingSpotIndex] = useState(-1); // Index of spot being labeled (modal open)
+  const [labelInputPos, setLabelInputPos] = useState(null); // {x, y} screen coords for input
+
   const [status, setStatus] = useState("");
   const [loadList, setLoadList] = useState([]);
   const [loadOpen, setLoadOpen] = useState(false);
@@ -26,6 +32,19 @@ export default function App() {
   const [loadError, setLoadError] = useState(null);
   const [localImageFile, setLocalImageFile] = useState(null);
   const [annotationId, setAnnotationId] = useState(null);
+  const [sessionType, setSessionType] = useState("none"); // none | local-upload | server-image | edit-annotation
+  const [currentFolder, setCurrentFolder] = useState("");
+  const [serverJsonPath, setServerJsonPath] = useState(null);
+  const [serverMaskPath, setServerMaskPath] = useState(null);
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [createFolderModalOpen, setCreateFolderModalOpen] = useState(false);
+  const [folderMode, setFolderMode] = useState(null); // "upload" | "loadImage" | "loadAnnotation"
+  const [folders, setFolders] = useState([]);
+  const [folderError, setFolderError] = useState("");
+  const [selectedFolder, setSelectedFolder] = useState("");
+  const [folderImages, setFolderImages] = useState([]);
+  const [folderAnnotations, setFolderAnnotations] = useState([]);
+  const [selectedIndex, setSelectedIndex] = useState(-1);
 
   useEffect(() => {
     api.setOn401(() => {
@@ -46,7 +65,11 @@ export default function App() {
   }, []); */
 
   const statusHint =
-    tool === "eraser" && imageSrc ? "Click on a point to remove it" : "";
+    tool === "eraser" && imageSrc
+      ? "Click on a point to remove it"
+      : labelMode && imageSrc
+        ? "Click a point to add/edit label"
+        : "";
 
   const setStatusMsg = useCallback((msg, clearAfter = 4000) => {
     setStatus(msg);
@@ -88,33 +111,46 @@ export default function App() {
     [loadImageSize, setStatusMsg]
   ); */
 
+
+  const handleClear = useCallback(() => {
+    setImageSrc(null);
+    setImagePath(null);
+    setImageSize(null);
+    setSpots([]);
+    setLocalImageFile(null);
+    setAnnotationId(null);
+    setSessionType("none");
+    setServerJsonPath(null);
+    setServerMaskPath(null);
+    setSelectedIndex(-1);
+    setLabelingSpotIndex(-1);
+    setLabelInputPos(null);
+    setStatusMsg("Canvas cleared.");
+  }, [setStatusMsg]);
+
   const handleUpload = useCallback(
-    async (e) => {
+    (e) => {
       const file = e.target?.files?.[0];
       if (!file) return;
 
-      setLoading(true);
-      setStatus("Loading image…");
-
-      try {
-        const localUrl = URL.createObjectURL(file);
-        const size = await loadImageSize(localUrl);
-
-        setLocalImageFile(file); // 🔴 store locally
-        setImageSrc(localUrl); // 🔴 preview only
-        setImageSize(size);
-        setImagePath(file.name); // temporary
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        setImageSize({ width: img.naturalWidth, height: img.naturalHeight });
+        setImageSrc(url);
+        setImagePath(file.name); // Use filename initially
+        setLocalImageFile(file);
         setSpots([]);
-
-        setStatusMsg("Image loaded. Add points and save.");
-      } catch (err) {
-        setStatusMsg(`Error: ${err.message}`, 8000);
-      } finally {
-        setLoading(false);
-        e.target.value = "";
-      }
+        setSelectedIndex(-1); // 🛡️ Reset selection state
+        setLabelingSpotIndex(-1);
+        setLabelInputPos(null);
+        setSessionType("local-unsaved");
+        setStatusMsg("Image loaded. Add points, then click Save.");
+      };
+      img.src = url;
+      e.target.value = "";
     },
-    [loadImageSize, setStatusMsg]
+    [setStatusMsg]
   );
 
   /* const handleSave = useCallback(async () => {
@@ -156,49 +192,51 @@ export default function App() {
   }, [imagePath, imageSize, spots, setStatusMsg]); */
 
   const handleSave = useCallback(async () => {
-    // 🔒 GUARDS (must be first)
-    if (!localImageFile) {
+    if (!imageSrc || !imageSize) {
       setStatusMsg("No image to save.");
       return;
     }
-
     if (!spots || spots.length === 0) {
       setStatusMsg("Add at least one point before saving.");
       return;
     }
-
-    if (!imageSize) {
-      setStatusMsg("Image not ready yet.");
-      return;
-    }
-
     setLoading(true);
     setStatus("Saving…");
-
     try {
-      // 1️⃣ Generate mask from points
       const maskBlob = await generateMaskBlob(
         imageSize.width,
         imageSize.height,
         spots
       );
 
-      // 2️⃣ Build ONE combined form payload
-      const form = new FormData();
-      form.append("image", localImageFile); // 🔴 image uploaded NOW
-      form.append("mask", maskBlob); // 🔴 mask
-      form.append(
-        "annotation",
-        JSON.stringify({
-          id: annotationId, // 🔑 THIS decides overwrite vs new
-          spots: spots,
-        })
-      );
+      if (sessionType === "server-image") {
+        // Create new annotation next to existing server image
+        await api.saveServerAnnotationCreate({
+          img_path: imagePath,
+          spots,
+          maskBlob,
+        });
+      } else if (sessionType === "edit-annotation") {
+        // Overwrite existing annotation in place
+        await api.saveServerAnnotationEdit({
+          img_path: imagePath,
+          json_path: serverJsonPath,
+          mask_path: serverMaskPath,
+          spots,
+          maskBlob,
+        });
+      } else if (sessionType === "local-unsaved") {
+        // Prompt for folder to save
+        setFolderMode("save-upload");
+        setFolderModalOpen(true);
+        setLoading(false);
+        return;
+      } else {
+        setStatusMsg("Unknown session state; cannot save.", 8000);
+        setLoading(false);
+        return;
+      }
 
-      // 3️⃣ Send everything together
-      await api.saveAnnotationCombined(form);
-
-      // 4️⃣ Reset UI after successful save
       setStatusMsg("Saved annotation successfully.");
       setLocalImageFile(null);
       setImageSrc(null);
@@ -206,12 +244,24 @@ export default function App() {
       setImageSize(null);
       setSpots([]);
       setAnnotationId(null);
+      setSessionType("none");
+      setServerJsonPath(null);
+      setServerMaskPath(null);
     } catch (err) {
       setStatusMsg(`Error: ${err.message}`, 8000);
     } finally {
       setLoading(false);
     }
-  }, [localImageFile, imageSize, spots, setStatusMsg]);
+  }, [
+    imageSrc,
+    imageSize,
+    spots,
+    sessionType,
+    imagePath,
+    serverJsonPath,
+    serverMaskPath,
+    setStatusMsg,
+  ]);
 
   const refreshLoadList = useCallback(async () => {
     setLoadError(null);
@@ -244,21 +294,30 @@ export default function App() {
         const data = await api.getAnnotation(name);
         setAnnotationId(data.id || null);
 
-        // 1️⃣ Load image URL for display
         const imgUrl = api.fileUrl(data.img_path);
         const size = await loadImageSize(imgUrl);
 
-        // 2️⃣ Fetch image blob and rebuild File (CRITICAL)
         const imageFile = await fetchImageAsFile(data.img_path);
 
-        // 3️⃣ Set all states
-        setLocalImageFile(imageFile); // 🔑 THIS FIXES YOUR ISSUE
+        setLocalImageFile(imageFile);
         setImageSrc(imgUrl);
         setImagePath(data.img_path);
         setImageSize(size);
-        setSpots(Array.isArray(data.spots) ? data.spots : []);
+        setSpots(
+          Array.isArray(data.spots)
+            ? data.spots.map((s) =>
+              s.label == null
+                ? { x: s.x, y: s.y }
+                : { x: s.x, y: s.y, label: String(s.label) }
+            )
+            : []
+        );
 
+        setSelectedIndex(-1);
+        setLabelingSpotIndex(-1);
+        setLabelInputPos(null);
         setLoadOpen(false);
+        setSessionType("local-upload");
         setStatusMsg(`Loaded: ${name}`);
       } catch (err) {
         setStatusMsg(`Error: ${err.message}`, 8000);
@@ -268,6 +327,242 @@ export default function App() {
     },
     [loadImageSize, setStatusMsg]
   );
+
+  const openFolderModalFor = (mode) => {
+    setFolderMode(mode);
+    setFolderModalOpen(true);
+    setFolderError("");
+
+    // 🛡️ Fix: Always reset to root when opening the modal
+    // This ensures UI (which shows root list) and State (currentFolder) matches.
+    setCurrentFolder("");
+    setSelectedFolder("");
+    setFolderImages([]);
+    setFolderAnnotations([]);
+  };
+
+  const loadFolders = useCallback(async () => {
+    setFolderError("");
+    try {
+      // Per Requirement 2: Start from /data/vpos/Dataset/ (Configured in .env as root)
+      const { folders: list } = await api.listFolders("");
+      setFolders(list || []);
+    } catch (err) {
+      setFolderError(err.message || "Failed to load folders");
+      setFolders([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (folderModalOpen) {
+      // Ensure we are logically at root when modal opens
+      setCurrentFolder("");
+      loadFolders();
+    }
+  }, [folderModalOpen, loadFolders]);
+
+  const handleFolderSelect = async (folderPath) => {
+    console.log("📁 Navigating into:", folderPath);
+
+    setCurrentFolder(folderPath);
+    // 🛡️ Ensure UI selection state matches navigation state
+    setSelectedFolder(folderPath);
+    setFolderError("");
+
+    try {
+      // 1️⃣ Get subfolders
+      const { folders } = await api.listFolders(folderPath);
+
+      // Always set folders, but don't return early!
+      setFolders(folders || []);
+
+      // Clear previous items before loading new ones
+      setFolderImages([]);
+      setFolderAnnotations([]);
+      setSelectedIndex(-1);
+      setLabelingSpotIndex(-1);
+      setLabelInputPos(null);
+
+      // 🛡️ Fix: Root folder ("") should NOT try loading annotations/images
+      // This prevents "Failed to list annotations" error when at root.
+      if (!folderPath || folderPath === "/") {
+        setFolderImages([]);
+        setFolderAnnotations([]);
+        return;
+      }
+
+      // 2️⃣ Always try to load images if in image mode
+      if (folderMode === "loadImage") {
+        const { images } = await api.listFolderImages(folderPath);
+        setFolderImages(images || []);
+      }
+
+      // 3️⃣ Always try to load annotations if in annotation mode
+      if (folderMode === "loadAnnotation") {
+        const { annotations } = await api.listFolderAnnotations(folderPath);
+        setFolderAnnotations(annotations || []);
+      }
+    } catch (err) {
+      console.error(err);
+      setFolderError(err.message || "Failed to load folder contents");
+    }
+  };
+
+  const handleNavigateUp = async () => {
+    if (!currentFolder) return;
+    // Parent path logic: "a/b/c" -> "a/b", "a" -> ""
+    // 🛡️ Safe path handling
+    const parts = currentFolder.split("/").filter(Boolean);
+    parts.pop();
+    const parent = parts.join("/"); // Correctly becomes "" for root
+    await handleFolderSelect(parent);
+  };
+
+  const handleCreateFolder = () => {
+    setCreateFolderModalOpen(true);
+  };
+
+  const confirmCreateFolder = async (name) => {
+    if (!name) return;
+    try {
+      // 🛡️ Fix: Use currentFolder as parent to create nested folders
+      const { path } = await api.createFolder(currentFolder || "", name.trim());
+      setCreateFolderModalOpen(false);
+
+      // Refresh list: If we are in a folder, reload it. If at root, reload root.
+      // But we want to navigate INTO the new folder usually? 
+      // Requirement says: "Folder list updates without closing modal" and "Navigation remains at current depth"
+      // Wait, "Navigation remains at current depth" means we see the new folder in the list.
+      // Let's just refresh current folder.
+
+      if (currentFolder) {
+        await handleFolderSelect(currentFolder);
+      } else {
+        await loadFolders();
+      }
+
+    } catch (err) {
+      setFolderError(err.message || "Failed to create folder");
+      setCreateFolderModalOpen(false);
+    }
+  };
+
+  const handleConfirmSaveToFolder = useCallback(async () => {
+    if (!localImageFile || !selectedFolder) {
+      setFolderError("Choose a folder first.");
+      return;
+    }
+    setLoading(true);
+    setStatus("Saving image & annotation…");
+    try {
+      // 1. Upload image
+      const { img_path } = await api.uploadImageToFolder(
+        localImageFile,
+        selectedFolder
+      );
+
+      // 2. Generate mask
+      // Need current spots and imageSize which are in state
+      // We can rely on closure state variables here
+      const maskBlob = await generateMaskBlob(
+        imageSize.width,
+        imageSize.height,
+        spots
+      );
+
+      // 3. Save annotation
+      await api.saveServerAnnotationCreate({
+        img_path,
+        spots,
+        maskBlob,
+      });
+
+      setStatusMsg("Saved successfully.");
+
+      // Reset everything (Requirement: Canvas resets to empty state)
+      handleClear();
+      setFolderModalOpen(false);
+    } catch (err) {
+      setStatusMsg(`Error: ${err.message}`, 8000);
+    } finally {
+      setLoading(false);
+    }
+  }, [localImageFile, selectedFolder, spots, imageSize, setStatusMsg, handleClear]);
+
+  const handleLoadServerImage = async (imgPath) => {
+    try {
+      const url = api.fileUrl(imgPath);
+      const size = await loadImageSize(url);
+      setImageSrc(url);
+      setImagePath(imgPath);
+      setImageSize(size);
+      setSpots([]);
+      setSelectedIndex(-1);
+      setLabelingSpotIndex(-1);
+      setLabelInputPos(null);
+      setSessionType("server-image");
+      setFolderModalOpen(false);
+      setStatusMsg("Server image loaded. Add points and save.");
+    } catch (err) {
+      setStatusMsg(`Error: ${err.message}`, 8000);
+    }
+  };
+
+  const handleLoadServerAnnotation = async (jsonPath) => {
+    setLoading(true);
+    setStatus("Loading…");
+    try {
+      const data = await api.getServerAnnotation(jsonPath);
+      if (!data.img_path) {
+        throw new Error("Annotation missing img_path");
+      }
+      const url = api.fileUrl(data.img_path);
+      const size = await loadImageSize(url);
+      setImageSrc(url);
+      setImagePath(data.img_path);
+      setImageSize(size);
+      setSpots(
+        Array.isArray(data.spots)
+          ? data.spots.map((s) =>
+            s.label == null
+              ? { x: s.x, y: s.y }
+              : { x: s.x, y: s.y, label: String(s.label) }
+          )
+          : []
+      );
+      setSelectedIndex(-1);
+      setLabelingSpotIndex(-1);
+      setLabelInputPos(null);
+      setServerJsonPath(data.json_path);
+      setServerMaskPath(data.mask_path || null);
+      setSessionType("edit-annotation");
+      setFolderModalOpen(false);
+      setStatusMsg("Annotation loaded for editing.");
+    } catch (err) {
+      setStatusMsg(`Error: ${err.message}`, 8000);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Label handling
+  const handleSpotClick = (index, clientX, clientY) => {
+    if (labelMode) {
+      setLabelingSpotIndex(index);
+      setLabelInputPos({ x: clientX, y: clientY });
+    } else {
+      setSelectedIndex(index);
+    }
+  };
+
+  const handleLabelConfirm = (text) => {
+    const next = [...spots];
+    const current = next[labelingSpotIndex];
+    next[labelingSpotIndex] = { ...current, label: text || undefined };
+    setSpots(next);
+    setLabelingSpotIndex(-1);
+    setLabelInputPos(null);
+  };
 
   if (!authChecked) {
     return (
@@ -287,7 +582,7 @@ export default function App() {
         <div className="header-row">
           <div>
             <h1>VIPOS</h1>
-            <p className="tagline">Point annotation for research datasets</p>
+            <p className="tagline">Our Point annotation for research datasets</p>
           </div>
           {api.isLoggedIn() && (
             <button
@@ -312,13 +607,25 @@ export default function App() {
             onChange={handleUpload}
             disabled={loading}
           />
-          Upload image
+          Upload from Local
         </label>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => openFolderModalFor("loadImage")}
+          disabled={loading}
+        >
+          Upload from Server
+        </button>
+
         <div className="tool-group">
           <button
             type="button"
-            className={`btn ${tool === "pen" ? "active" : ""}`}
-            onClick={() => setTool("pen")}
+            className={`btn ${tool === "pen" && !labelMode ? "active" : ""}`}
+            onClick={() => {
+              setTool("pen");
+              setLabelMode(false);
+            }}
             disabled={!imageSrc}
             title="Add points"
           >
@@ -327,13 +634,30 @@ export default function App() {
           <button
             type="button"
             className={`btn ${tool === "eraser" ? "active" : ""}`}
-            onClick={() => setTool("eraser")}
+            onClick={() => {
+              setTool("eraser");
+              setLabelMode(false);
+            }}
             disabled={!imageSrc}
             title="Remove points"
           >
             Eraser
           </button>
         </div>
+
+        <button
+          type="button"
+          className={`btn ${labelMode ? "active" : ""}`}
+          onClick={() => {
+            setLabelMode(true);
+            setTool("pen");
+          }}
+          disabled={!imageSrc}
+          title="Click points to add/edit labels"
+        >
+          Add Label
+        </button>
+
         <button
           type="button"
           className="btn btn-success"
@@ -349,10 +673,19 @@ export default function App() {
         <button
           type="button"
           className="btn"
-          onClick={handleOpenLoad}
+          onClick={() => openFolderModalFor("loadAnnotation")}
           disabled={loading}
         >
-          Load annotation
+          Load Annotation from Server
+        </button>
+        <button
+          type="button"
+          className="btn btn-clear"
+          onClick={handleClear}
+          disabled={!imageSrc}
+          title="Clear canvas (discard changes)"
+        >
+          ❌
         </button>
       </div>
 
@@ -362,17 +695,34 @@ export default function App() {
 
       <main className="main">
         {imageSrc && imageSize ? (
-          <AnnotationCanvas
-            imageSrc={imageSrc}
-            imageSize={imageSize}
-            spots={spots}
-            tool={tool}
-            onSpotsChange={setSpots}
-            disabled={loading}
-          />
+          <>
+            <AnnotationCanvas
+              imageSrc={imageSrc}
+              imageSize={imageSize}
+              spots={spots}
+              tool={labelMode ? "label" : tool} // Pass "label" as tool if in label mode to prevent drawing
+              onSpotsChange={setSpots}
+              disabled={loading}
+              selectedIndex={selectedIndex}
+              onSelectSpot={setSelectedIndex}
+              onSpotClick={handleSpotClick}
+            />
+            {labelingSpotIndex !== -1 && labelInputPos && (
+              <LabelInput
+                x={labelInputPos.x}
+                y={labelInputPos.y}
+                initialValue={spots[labelingSpotIndex]?.label || ""}
+                onConfirm={handleLabelConfirm}
+                onCancel={() => {
+                  setLabelingSpotIndex(-1);
+                  setLabelInputPos(null);
+                }}
+              />
+            )}
+          </>
         ) : (
           <div className="empty-state">
-            <p>Upload an image to start annotating.</p>
+            <p>Upload or load an image to start annotating.</p>
             <p className="hint">
               JPG or PNG • Click to add points (Pen) • Eraser to remove • Save
               after adding Points
@@ -381,48 +731,139 @@ export default function App() {
         )}
       </main>
 
-      {loadOpen && (
+      {folderModalOpen && (
         <div
           className="modal-overlay"
           onClick={() => {
-            setLoadOpen(false);
-            setLoadError(null);
+            setFolderModalOpen(false);
+            setFolderError("");
           }}
         >
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Load annotation</h2>
-            {loadError ? (
-              <p className="load-error">{loadError}</p>
-            ) : loadList.length === 0 ? (
-              <p className="muted">No annotations found.</p>
-            ) : (
-              <ul className="load-list">
-                {loadList.map(({ name, path, img_path }) => (
-                  <li key={path} className="load-list-item">
-                    {img_path && (
-                      <AuthImage
-                        relativePath={img_path}
-                        alt=""
-                        className="load-list-thumb"
-                      />
-                    )}
+            <h2>
+              {folderMode === "save-upload" // renamed from 'upload'
+                ? "Choose folder to save image & annotation"
+                : folderMode === "loadImage"
+                  ? "Load image from server"
+                  : "Load annotation from server"}
+            </h2>
+            {folderError && <p className="load-error">{folderError}</p>}
+            <div style={{ marginBottom: "0.75rem" }}>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  marginBottom: "0.5rem",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                  {currentFolder && (
                     <button
                       type="button"
-                      className="btn-link load-list-btn"
-                      onClick={() => handleLoad(name)}
+                      className="btn"
+                      onClick={handleNavigateUp}
+                      style={{ padding: "0.25rem 0.5rem", fontSize: "0.75rem" }}
+                      title="Go to parent folder"
                     >
-                      {name}
+                      ← Back
+                    </button>
+                  )}
+                  <span
+                    style={{ fontSize: "0.85rem", color: "var(--text-muted)", fontFamily: "monospace" }}
+                  >
+                    /{currentFolder || ""}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleCreateFolder}
+                  style={{ padding: "0.25rem 0.5rem", fontSize: "0.75rem" }}
+                >
+                  New folder
+                </button>
+              </div>
+              <ul className="load-list">
+                {folders.map((f) => (
+                  <li key={f.path} className="load-list-item">
+                    <button
+                      type="button"
+                      className={`btn-link load-list-btn ${selectedFolder === f.path ? "selected" : ""}`}
+                      onClick={() => handleFolderSelect(f.path)}
+                    >
+                      {f.name}
                     </button>
                   </li>
                 ))}
               </ul>
+            </div>
+
+            {folderMode === "loadImage" && folderImages.length > 0 && (
+              <>
+                <p className="muted">Images in {selectedFolder}:</p>
+                <ul className="load-list">
+                  {folderImages.map((img) => (
+                    <li key={img.path} className="load-list-item">
+                      <button
+                        type="button"
+                        className="btn-link load-list-btn"
+                        onClick={() => handleLoadServerImage(img.path)}
+                      >
+                        {img.name}
+                        {img.hasJson ? " (has annotation)" : ""}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
             )}
+
+            {folderMode === "loadAnnotation" && selectedFolder && (
+              <>
+                {folderAnnotations.length > 0 ? (
+                  <>
+                    <p className="muted">Annotations in {selectedFolder}:</p>
+                    <ul className="load-list">
+                      {folderAnnotations.map((ann) => (
+                        <li key={ann.path} className="load-list-item">
+                          <button
+                            type="button"
+                            className="btn-link load-list-btn"
+                            onClick={() => handleLoadServerAnnotation(ann.path)}
+                          >
+                            {ann.name}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <p className="muted">
+                    No annotation files (.json) found in this folder.
+                  </p>
+                )}
+              </>
+            )}
+
+            {folderMode === "save-upload" && (
+              <button
+                type="button"
+                className="btn btn-success"
+                onClick={handleConfirmSaveToFolder}
+                disabled={loading}
+              >
+                Save here
+              </button>
+            )}
+
             <button
               type="button"
               className="btn"
               onClick={() => {
-                setLoadOpen(false);
-                setLoadError(null);
+                setFolderModalOpen(false);
+                setFolderError("");
               }}
             >
               Close
@@ -430,6 +871,16 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <InputModal
+        isOpen={createFolderModalOpen}
+        title="Create New Folder"
+        label="Folder Name:"
+        onConfirm={confirmCreateFolder}
+        onCancel={() => setCreateFolderModalOpen(false)}
+      />
+
+      {/* removed loadOpen modal since legacy load is gone */}
     </div>
   );
 }
