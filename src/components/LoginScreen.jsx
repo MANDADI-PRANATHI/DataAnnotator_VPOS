@@ -14,8 +14,10 @@ export function LoginScreen({ onLogin }) {
     setLoading(true);
 
     try {
-      await api.login(username.trim(), password); // 👈 backend validates
-      api.setAuth(btoa(`${username.trim()}:${password}`)); // store for future
+      const user = username.trim();
+      const pass = password.trim();
+      await api.login(user, pass); // 👈 backend validates
+      api.setAuth(btoa(`${user}:${pass}`)); // store for future
       onLogin();
     } catch (err) {
       api.setAuth(null);

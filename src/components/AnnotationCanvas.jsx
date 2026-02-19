@@ -13,11 +13,13 @@ import React, {
 
 import {
   POINT_RADIUS,
-  POINT_COLOR,
-  POINT_STROKE,
   ERASER_HIT_RADIUS,
   ERASER_HOVER_STROKE,
-  POINT_HIT_RADIUS
+  POINT_HIT_RADIUS,
+  COLOR_UNLABELED,
+  COLOR_LABELED,
+  COLOR_STROKE,
+  COLOR_HIGHLIGHT
 } from "../constants";
 
 
@@ -145,7 +147,6 @@ export function AnnotationCanvas({
         onSpotsChange(newSpots);
         const newIndex = newSpots.length - 1;
         onSelectSpot(newIndex);
-        // Requirement 1: Do NOT show popup immediately.
       }
     },
     [
@@ -164,14 +165,11 @@ export function AnnotationCanvas({
 
   const handlePointerMove = useCallback(
     (e) => {
-      if (tool !== "eraser") {
-        setHoveredIndex(-1);
-        return;
-      }
+      // Always track hovered spot for tooltip, regardless of tool
       const pt = toImageCoords(e.clientX, e.clientY);
-      setHoveredIndex(findNearestSpotIndex(pt));
+      setHoveredIndex(findSpotAtPoint(pt));
     },
-    [tool, toImageCoords, findNearestSpotIndex]
+    [toImageCoords, findSpotAtPoint]
   );
 
   /* ------------------ Drawing ------------------ */
@@ -182,42 +180,114 @@ export function AnnotationCanvas({
 
     const ctx = canvas.getContext("2d");
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // Draw image normally
     ctx.drawImage(img, 0, 0);
 
     // Font setup for labels
-    ctx.font = "bold 16px sans-serif";
+    // Dynamic font size: Ensure it's large enough on screen
+    // screenFontSize = canvasFontSize * viewScale
+    // We want screenFontSize ~= 16px to 20px
+    // So canvasFontSize = 20 / viewScale
+    const baseSize = 20;
+    const dynamicSize = Math.max(16, baseSize / viewScale);
+    ctx.font = `bold ${dynamicSize}px sans-serif`;
     ctx.textBaseline = "middle";
 
-
     spots.forEach(({ x, y, label }, i) => {
-      // 🛡️ Safety: Skip if this spot is corrupt or index out of sync
       if (typeof x !== 'number' || typeof y !== 'number') return;
 
-      const isHovered = tool === "eraser" && i === hoveredIndex;
+      const isHovered = i === hoveredIndex;
       const isSelected = i === selectedIndex;
+      const isLabelled = label && label.trim().length > 0;
 
       ctx.beginPath();
       ctx.arc(x, y, POINT_RADIUS, 0, Math.PI * 2);
 
-      // Requirement 5: Keep all points RED only.
-      // No visual distinction for labeled/selected.
-      ctx.fillStyle = POINT_COLOR;
+      // 1. Draw Halo for Labeled points (Outer Ring)
+      if (isLabelled) {
+        ctx.beginPath();
+        // Radius + 3 ensures it is an outer ring
+        ctx.arc(x, y, POINT_RADIUS + 3, 0, Math.PI * 2);
+        ctx.strokeStyle = COLOR_HIGHLIGHT; // Yellow
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      // 2. Main Point Circle
+      ctx.beginPath();
+      ctx.arc(x, y, POINT_RADIUS, 0, Math.PI * 2);
+      ctx.fillStyle = isLabelled ? COLOR_LABELED : COLOR_UNLABELED;
       ctx.fill();
 
-      // Improved Visibility: White stroke, thicker width
-      ctx.lineWidth = isSelected ? 4 : isHovered ? 4 : 2;
-      ctx.strokeStyle = isSelected
-        ? "#2e7d32" // Keep green selection stroke? Or simple? 
-        // User asked for "highlight them more". Green stroke for selection is good.
-        // For standard points: White stroke.
-        : isHovered
-          ? ERASER_HOVER_STROKE
-          : POINT_STROKE;
-
+      // 3. Inner Stroke (Contrast)
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = COLOR_STROKE;
       ctx.stroke();
 
-      // Per Requirement 3: Avoid displaying large text directly on canvas.
-      // We rely on color to indicate labeled status.
+      // 4. Interaction Overlays (Selection / Hover)
+      if (isSelected) {
+        // Stronger highlight for selection
+        ctx.beginPath();
+        ctx.arc(x, y, POINT_RADIUS, 0, Math.PI * 2);
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = COLOR_HIGHLIGHT;
+        ctx.stroke();
+      } else if (isHovered) {
+        ctx.beginPath();
+        ctx.arc(x, y, POINT_RADIUS, 0, Math.PI * 2);
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = tool === "eraser" ? ERASER_HOVER_STROKE : COLOR_HIGHLIGHT;
+        ctx.stroke();
+      }
+
+
+      // Label Tooltip on Hover
+      if (isHovered && isLabelled) {
+        if (!label) return; // Guard
+        const padding = dynamicSize / 2.5;
+        const textMetrics = ctx.measureText(label);
+        const textWidth = textMetrics.width;
+
+        const boxWidth = textWidth + padding * 2;
+        const boxHeight = dynamicSize * 1.4; // approximate height
+
+        // Initial Position: Right and slightly Above
+        let boxX = x + 12;
+        let boxY = y - (boxHeight / 2) - dynamicSize;
+
+        // 🛡️ Boundary Checks (Clamp to Canvas)
+
+        // 1. Horizontal Check (Right Edge)
+        if (boxX + boxWidth > canvas.width) {
+          // Flip to Left side if it overflows Right
+          boxX = x - 12 - boxWidth;
+        }
+        // 2. Horizontal Check (Left Edge) - Safety if flipping pushed it too far
+        if (boxX < 0) {
+          boxX = 4; // Minimal padding from left
+        }
+
+        // 3. Vertical Check (Top Edge)
+        if (boxY < 0) {
+          // Flip to Below if it overflows Top
+          boxY = y + POINT_RADIUS + 4;
+        }
+        // 4. Vertical Check (Bottom Edge)
+        if (boxY + boxHeight > canvas.height) {
+          // If it was meant to be below but overflows bottom, push it up
+          boxY = canvas.height - boxHeight - 4;
+        }
+
+        // Draw Background
+        ctx.fillStyle = "rgba(0, 0, 0, 0.8)";
+        // Round corners? Optional, but fillRect is faster
+        ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
+
+        // Draw Text
+        ctx.fillStyle = "#ffffff";
+        // textBaseline is "middle", so y should be center of box
+        ctx.fillText(label, boxX + padding, boxY + (boxHeight / 2));
+      }
     });
   }, [spots, tool, hoveredIndex, selectedIndex]);
 

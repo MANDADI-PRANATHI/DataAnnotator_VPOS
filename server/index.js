@@ -38,15 +38,28 @@ app.use((req, res, next) => {
 });
 
 
-const auth = createAuthMiddleware(config);
+// ---------------------------------------------------------
+// 1️⃣ PUBLIC ROUTES & STATIC FILES
+// ---------------------------------------------------------
+
+const staticDir = path.resolve(__dirname, "..", "dist");
+
+// Serve static files (JS, CSS, Images, etc.) - PUBLIC
+app.use(basePath, express.static(staticDir, { index: false }));
+
+// Serve Index HTML for root - PUBLIC
+app.get(`${basePath}/`, (req, res) => {
+  res.sendFile(path.join(staticDir, "index.html"));
+});
+
+// Login Endpoint - PUBLIC
 app.post(`${basePath}/api/login`, (req, res) => {
-
-
   const { username, password } = req.body;
 
+  // Ensure string comparison with trim
   if (
-    username === process.env.AUTH_USERNAME &&
-    password === process.env.AUTH_PASSWORD
+    String(username).trim() === String(process.env.AUTH_USERNAME).trim() &&
+    String(password).trim() === String(process.env.AUTH_PASSWORD).trim()
   ) {
     return res.json({ ok: true });
   }
@@ -54,27 +67,34 @@ app.post(`${basePath}/api/login`, (req, res) => {
   return res.status(401).json({ error: "Invalid credentials" });
 });
 
-// 🔐 Protect everything ELSE
-app.use(basePath, auth);
 
+// ---------------------------------------------------------
+// 2️⃣ AUTHENTICATION & PROTECTED API
+// ---------------------------------------------------------
+
+const auth = createAuthMiddleware(config);
+
+// 🔐 Protect only /api routes
+// This MUST come after /api/login so login isn't blocked
+app.use(`${basePath}/api`, auth);
+
+// Protected API Routes
 app.use(`${basePath}/api/upload`, createUploadRouter(config));
 app.use(`${basePath}/api/annotations`, createAnnotationsRouter(config));
 app.use(`${basePath}/api/files`, createFilesRouter(config));
 app.use(`${basePath}/api/folders`, createFoldersRouter(config));
 
-const staticDir = path.resolve(__dirname, "..", "dist");
-app.use(basePath, express.static(staticDir, { index: false }));
-
-app.get(`${basePath}/`, (req, res) => {
-  res.sendFile(path.join(staticDir, "index.html"));
-});
-
-// 🛡️ API 404 Handler: Catch invalid API routes BEFORE the SPA fallback
-// This ensures we return JSON errors instead of serving index.html
+// 🛡️ API 404 Handler: Catch invalid API routes
 app.use(`${basePath}/api`, (req, res) => {
   res.status(404).json({ error: "API route not found" });
 });
 
+
+// ---------------------------------------------------------
+// 3️⃣ SPA FALLBACK
+// ---------------------------------------------------------
+
+// Handle client-side routing (catch-all) - PUBLIC
 app.get(`${basePath}/*`, (req, res) => {
   res.sendFile(path.join(staticDir, "index.html"));
 });

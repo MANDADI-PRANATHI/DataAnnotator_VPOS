@@ -211,11 +211,26 @@ export default function App() {
 
       if (sessionType === "server-image") {
         // Create new annotation next to existing server image
-        await api.saveServerAnnotationCreate({
+        const res = await api.saveServerAnnotationCreate({
           img_path: imagePath,
           spots,
           maskBlob,
         });
+
+        // 1️⃣ IMMEDIATELY update state so next save is an 'edit'
+        setSessionType("edit-annotation");
+        // FIX: API returns { success: true, annotation: { json_path, mask_path, ... } }
+        if (res.annotation) {
+          setServerJsonPath(res.annotation.json_path);
+          setServerMaskPath(res.annotation.mask_path);
+        } else {
+          // Fallback if structure is different (though backend shows it returns annotation object)
+          setServerJsonPath(res.json_path);
+          setServerMaskPath(res.mask_path);
+        }
+
+        setStatusMsg("Saved annotation successfully (created).");
+
       } else if (sessionType === "edit-annotation") {
         // Overwrite existing annotation in place
         await api.saveServerAnnotationEdit({
@@ -225,6 +240,8 @@ export default function App() {
           spots,
           maskBlob,
         });
+        setStatusMsg("Saved annotation successfully (updated).");
+
       } else if (sessionType === "local-unsaved") {
         // Prompt for folder to save
         setFolderMode("save-upload");
@@ -237,16 +254,9 @@ export default function App() {
         return;
       }
 
-      setStatusMsg("Saved annotation successfully.");
-      setLocalImageFile(null);
-      setImageSrc(null);
-      setImagePath(null);
-      setImageSize(null);
-      setSpots([]);
-      setAnnotationId(null);
-      setSessionType("none");
-      setServerJsonPath(null);
-      setServerMaskPath(null);
+      // NO need for further logic here as we handled it in the if/else blocks above
+
+      // If already edit-annotation, nothing changes.
     } catch (err) {
       setStatusMsg(`Error: ${err.message}`, 8000);
     } finally {
@@ -333,12 +343,13 @@ export default function App() {
     setFolderModalOpen(true);
     setFolderError("");
 
-    // 🛡️ Fix: Always reset to root when opening the modal
-    // This ensures UI (which shows root list) and State (currentFolder) matches.
+    // 🛡️ Fix: Always reset to root/clean state when opening the modal
     setCurrentFolder("");
-    setSelectedFolder("");
+    setSelectedFolder(""); // Ensure no folder is pre-selected
     setFolderImages([]);
     setFolderAnnotations([]);
+
+    // If we are opening, we trigger loadFolders via useEffect, which uses currentFolder=""
   };
 
   const loadFolders = useCallback(async () => {
@@ -361,19 +372,16 @@ export default function App() {
     }
   }, [folderModalOpen, loadFolders]);
 
-  const handleFolderSelect = async (folderPath) => {
-    console.log("📁 Navigating into:", folderPath);
+  /* ------------------ Folder Selection & Navigation ------------------ */
 
+  // Helper to load content for a path (used by navigation)
+  const loadFolderContent = async (folderPath) => {
+    console.log("📂 Navigating into:", folderPath);
     setCurrentFolder(folderPath);
-    // 🛡️ Ensure UI selection state matches navigation state
-    setSelectedFolder(folderPath);
     setFolderError("");
 
     try {
-      // 1️⃣ Get subfolders
       const { folders } = await api.listFolders(folderPath);
-
-      // Always set folders, but don't return early!
       setFolders(folders || []);
 
       // Clear previous items before loading new ones
@@ -383,21 +391,18 @@ export default function App() {
       setLabelingSpotIndex(-1);
       setLabelInputPos(null);
 
-      // 🛡️ Fix: Root folder ("") should NOT try loading annotations/images
-      // This prevents "Failed to list annotations" error when at root.
+      // Root folder ("") should NOT try loading annotations/images
       if (!folderPath || folderPath === "/") {
-        setFolderImages([]);
-        setFolderAnnotations([]);
         return;
       }
 
-      // 2️⃣ Always try to load images if in image mode
+      // Always try to load images if in image mode
       if (folderMode === "loadImage") {
         const { images } = await api.listFolderImages(folderPath);
         setFolderImages(images || []);
       }
 
-      // 3️⃣ Always try to load annotations if in annotation mode
+      // Always try to load annotations if in annotation mode
       if (folderMode === "loadAnnotation") {
         const { annotations } = await api.listFolderAnnotations(folderPath);
         setFolderAnnotations(annotations || []);
@@ -408,14 +413,35 @@ export default function App() {
     }
   };
 
+  // 1. Separate Select vs Navigate
+  const handleFolderInteraction = async (folder) => {
+    // Mode-specific behavior:
+
+    // A. Upload Mode:
+    if (folderMode === "save-upload") {
+      if (folder.hasChildren) {
+        // Navigate deeper
+        await loadFolderContent(folder.path);
+      } else {
+        // Leaf folder -> Select destination
+        console.log("📍 Selecting folder for upload:", folder.path);
+        setSelectedFolder(folder.path);
+        setFolderError("");
+      }
+      return;
+    }
+
+    // B. Load Modes (Image/Annotation): "Click" = Navigate (Always)
+    await loadFolderContent(folder.path);
+  };
+
+  // Backward compatible or specific handler for "Back" button
   const handleNavigateUp = async () => {
     if (!currentFolder) return;
-    // Parent path logic: "a/b/c" -> "a/b", "a" -> ""
-    // 🛡️ Safe path handling
     const parts = currentFolder.split("/").filter(Boolean);
     parts.pop();
     const parent = parts.join("/"); // Correctly becomes "" for root
-    await handleFolderSelect(parent);
+    await loadFolderContent(parent);
   };
 
   const handleCreateFolder = () => {
@@ -425,18 +451,13 @@ export default function App() {
   const confirmCreateFolder = async (name) => {
     if (!name) return;
     try {
-      // 🛡️ Fix: Use currentFolder as parent to create nested folders
+      // Use currentFolder as parent
       const { path } = await api.createFolder(currentFolder || "", name.trim());
       setCreateFolderModalOpen(false);
 
-      // Refresh list: If we are in a folder, reload it. If at root, reload root.
-      // But we want to navigate INTO the new folder usually? 
-      // Requirement says: "Folder list updates without closing modal" and "Navigation remains at current depth"
-      // Wait, "Navigation remains at current depth" means we see the new folder in the list.
-      // Let's just refresh current folder.
-
+      // Refresh current view
       if (currentFolder) {
-        await handleFolderSelect(currentFolder);
+        await loadFolderContent(currentFolder);
       } else {
         await loadFolders();
       }
@@ -448,12 +469,15 @@ export default function App() {
   };
 
   const handleConfirmSaveToFolder = useCallback(async () => {
-    if (!localImageFile || !selectedFolder) {
-      setFolderError("Choose a folder first.");
+    // 🛡️ Fix: Use selectedFolder explicitly
+    if (!selectedFolder) {
+      setFolderError("Select a folder first.");
       return;
     }
     setLoading(true);
     setStatus("Saving image & annotation…");
+    setFolderError(""); // Clear previous errors
+
     try {
       // 1. Upload image
       const { img_path } = await api.uploadImageToFolder(
@@ -462,8 +486,6 @@ export default function App() {
       );
 
       // 2. Generate mask
-      // Need current spots and imageSize which are in state
-      // We can rely on closure state variables here
       const maskBlob = await generateMaskBlob(
         imageSize.width,
         imageSize.height,
@@ -471,19 +493,41 @@ export default function App() {
       );
 
       // 3. Save annotation
-      await api.saveServerAnnotationCreate({
+      const res = await api.saveServerAnnotationCreate({
         img_path,
         spots,
         maskBlob,
       });
 
-      setStatusMsg("Saved successfully.");
+      setStatusMsg("Saved successfully. Continue editing if needed.");
 
-      // Reset everything (Requirement: Canvas resets to empty state)
-      handleClear();
+      // Switch to edit mode for subsequent saves
+      setSessionType("edit-annotation");
+      // Update image path to the server path
+      setImagePath(img_path);
+
+      if (res.annotation) {
+        setServerJsonPath(res.annotation.json_path);
+        setServerMaskPath(res.annotation.mask_path);
+      } else {
+        setServerJsonPath(res.json_path);
+        setServerMaskPath(res.mask_path);
+      }
+
       setFolderModalOpen(false);
+      setFolderMode(null);
+
     } catch (err) {
-      setStatusMsg(`Error: ${err.message}`, 8000);
+      console.error(err);
+
+      // 🛡️ Fix: Handle "Existing File" error gracefully in UI
+      if (err.message && (err.message.includes("exists") || err.message.includes("Conflict"))) {
+        setFolderError("This image already exists in this folder.");
+        // Do NOT close modal
+      } else {
+        setStatusMsg(`Error: ${err.message}`, 8000);
+        setFolderError(err.message);
+      }
     } finally {
       setLoading(false);
     }
@@ -491,7 +535,51 @@ export default function App() {
 
   const handleLoadServerImage = async (imgPath) => {
     try {
-      const url = api.fileUrl(imgPath);
+      // 1. Try to auto-load existing annotation
+      const jsonPath = imgPath.replace(/\.[^/.]+$/, ".json");
+      try {
+        setLoading(true);
+        const data = await api.getServerAnnotation(jsonPath);
+
+        // If successful, load it using the logic from handleLoadServerAnnotation
+        if (!data.img_path) throw new Error("Annotation missing img_path");
+
+        // Fetch image as blob to include auth headers
+        const blob = await api.fetchFileBlob(data.img_path);
+        const url = URL.createObjectURL(blob);
+        const size = await loadImageSize(url);
+        setImageSrc(url);
+        setImagePath(data.img_path);
+        setImageSize(size);
+        setSpots(
+          Array.isArray(data.spots)
+            ? data.spots.map((s) =>
+              s.label == null
+                ? { x: s.x, y: s.y }
+                : { x: s.x, y: s.y, label: String(s.label) }
+            )
+            : []
+        );
+        setSelectedIndex(-1);
+        setLabelingSpotIndex(-1);
+        setLabelInputPos(null);
+        setServerJsonPath(data.json_path);
+        setServerMaskPath(data.mask_path || null);
+        setSessionType("edit-annotation");
+        setFolderModalOpen(false);
+        setStatusMsg("Existing annotation found and loaded.");
+        setLoading(false);
+        return;
+      } catch (err) {
+        // Log but ignore 404s, proceed to load as new image
+        console.log("No existing annotation or load failed:", err);
+      }
+
+      // 2. Load as new image
+      // 2. Load as new image
+      // Fetch image as blob to include auth headers
+      const blob = await api.fetchFileBlob(imgPath);
+      const url = URL.createObjectURL(blob);
       const size = await loadImageSize(url);
       setImageSrc(url);
       setImagePath(imgPath);
@@ -503,7 +591,9 @@ export default function App() {
       setSessionType("server-image");
       setFolderModalOpen(false);
       setStatusMsg("Server image loaded. Add points and save.");
+      setLoading(false);
     } catch (err) {
+      setLoading(false);
       setStatusMsg(`Error: ${err.message}`, 8000);
     }
   };
@@ -516,7 +606,9 @@ export default function App() {
       if (!data.img_path) {
         throw new Error("Annotation missing img_path");
       }
-      const url = api.fileUrl(data.img_path);
+      // Fetch image as blob to include auth headers
+      const blob = await api.fetchFileBlob(data.img_path);
+      const url = URL.createObjectURL(blob);
       const size = await loadImageSize(url);
       setImageSrc(url);
       setImagePath(data.img_path);
@@ -774,6 +866,31 @@ export default function App() {
                   >
                     /{currentFolder || ""}
                   </span>
+                  {folderMode === "save-upload" && (
+                    <button
+                      type="button"
+                      className={`btn-link ${selectedFolder === currentFolder ? "selected" : ""}`}
+                      onClick={() => {
+                        console.log("📍 Selecting CURRENT folder:", currentFolder);
+                        setSelectedFolder(currentFolder);
+                        setFolderError("");
+                      }}
+                      style={{
+                        fontSize: "0.8rem",
+                        marginLeft: '10px',
+                        border: '1px solid var(--primary)',
+                        padding: '2px 6px',
+                        borderRadius: '4px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        background: selectedFolder === currentFolder ? 'var(--primary-light)' : 'transparent'
+                      }}
+                      title={`Save in /${currentFolder || "root"}`}
+                    >
+                      <span>◉</span> Select This Folder
+                    </button>
+                  )}
                 </div>
 
                 <button
@@ -787,14 +904,29 @@ export default function App() {
               </div>
               <ul className="load-list">
                 {folders.map((f) => (
-                  <li key={f.path} className="load-list-item">
+                  <li key={f.path} className="load-list-item" style={{ display: 'flex', alignItems: 'center' }}>
                     <button
                       type="button"
                       className={`btn-link load-list-btn ${selectedFolder === f.path ? "selected" : ""}`}
-                      onClick={() => handleFolderSelect(f.path)}
+                      onClick={() => handleFolderInteraction(f)}
+                      style={{ flexGrow: 1, textAlign: 'left' }}
                     >
                       {f.name}
                     </button>
+                    {(f.hasChildren || folderMode === "save-upload") && (
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          loadFolderContent(f.path);
+                        }}
+                        style={{ padding: '0 8px', cursor: 'pointer', opacity: 0.7, background: 'none', border: 'none', fontSize: '1.2rem', color: 'var(--text)' }}
+                        title="Open folder"
+                      >
+                        ▶
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -802,7 +934,7 @@ export default function App() {
 
             {folderMode === "loadImage" && folderImages.length > 0 && (
               <>
-                <p className="muted">Images in {selectedFolder}:</p>
+                <p className="muted">Images in {currentFolder || "root"}:</p>
                 <ul className="load-list">
                   {folderImages.map((img) => (
                     <li key={img.path} className="load-list-item">
@@ -820,11 +952,11 @@ export default function App() {
               </>
             )}
 
-            {folderMode === "loadAnnotation" && selectedFolder && (
+            {folderMode === "loadAnnotation" && (
               <>
                 {folderAnnotations.length > 0 ? (
                   <>
-                    <p className="muted">Annotations in {selectedFolder}:</p>
+                    <p className="muted">Annotations in {currentFolder || "root"}:</p>
                     <ul className="load-list">
                       {folderAnnotations.map((ann) => (
                         <li key={ann.path} className="load-list-item">
@@ -840,9 +972,11 @@ export default function App() {
                     </ul>
                   </>
                 ) : (
-                  <p className="muted">
-                    No annotation files (.json) found in this folder.
-                  </p>
+                  currentFolder && folderMode === "loadAnnotation" && (
+                    <p className="muted">
+                      No annotation files (.json) found in this folder.
+                    </p>
+                  )
                 )}
               </>
             )}

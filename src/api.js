@@ -39,12 +39,21 @@ async function fetchWithAuth(path, options = {}) {
   const auth = getAuth();
   if (auth) headers.Authorization = `Basic ${auth}`;
 
-  const res = await fetch(url, {
-    ...options,
-    credentials: "include",
-    headers,
-    cache: "no-store",        // 🔥 THIS IS THE KEY FIX
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 30000); // 30s timeout
+
+  try {
+    const res = await fetch(url, {
+      ...options,
+      credentials: "include",
+      headers,
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    return res;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 
   if (res.status === 401) {
     setAuth(null);

@@ -29,15 +29,21 @@ export function createFoldersRouter(config) {
 
       const parentAbs = resolveDataPath(dataDir, parentRel || ".");
       const entries = await fs.readdir(parentAbs, { withFileTypes: true });
-      const folders = entries
-        .filter((e) => e.isDirectory())
-        .map((e) => {
-          const full = path.join(parentAbs, e.name);
-          return {
-            name: e.name,
-            path: getRelativePath(dataDir, full),
-          };
-        });
+      const folders = await Promise.all(
+        entries
+          .filter((e) => e.isDirectory())
+          .map(async (e) => {
+            const full = path.join(parentAbs, e.name);
+            // Check if it has subdirectories
+            const children = await fs.readdir(full, { withFileTypes: true });
+            const hasChildren = children.some(c => c.isDirectory());
+            return {
+              name: e.name,
+              path: getRelativePath(dataDir, full),
+              hasChildren
+            };
+          })
+      );
       res.json({ folders });
     } catch (err) {
       // ✅ If folder doesn't exist, treat as leaf folder

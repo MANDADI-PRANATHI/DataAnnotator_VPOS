@@ -1,0 +1,21 @@
+--- 1) check if the server is running on correct url======
+--- 2) check if json points are correct or not===========
+--- 3) check json once=========
+--- 4) check colour differences and contrasts==========
+--- 5) check upload from server==========
+--- 6) creating new folder=========
+--- 7) loading images that already has Annotation========
+--- 8) iterative save- whether getting updated or not=======
+--- 9) check X button==========
+--- 10) check back button1=======
+--- 11) check eraser tool========
+--- 12) check label tool===========
+--- 13) check pen tool=======
+--- 14) check save button=========
+--- 15) check load annotation from server========
+--- 16) check adding labels and hovers===========
+--= 17) check authentication===========
+--- 18) check logout===========
+--- 19) make a upload via terminal and see if folder existing and also check deleting=====
+--- 20) check how much time image is taking to load on the canvas.=========
+--- 21) what if same file is uploaded two times============
